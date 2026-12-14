@@ -1,7 +1,6 @@
 #include "view/mesh_asset.h"
 
 #include "common/asset_path.h"
-#include "common/cookie.h"
 
 #include <curl/curl.h>
 #include <zlib.h>
@@ -19,6 +18,12 @@
 namespace rbxclient {
 
 namespace {
+
+std::string cookie_header(const std::string& cookie) {
+    if (cookie.find('=') != std::string::npos)
+        return cookie;
+    return ".ROBLOSECURITY=" + cookie;
+}
 
 constexpr char kMagicV2[] = "version 2.00\n";
 constexpr char kMagicV5[] = "version 5.00\n";
@@ -64,7 +69,7 @@ bool asset_id_url(const std::string& uri, std::string* url) {
     const std::string id = uri.substr(sizeof(prefix) - 1);
     if (!digits_only(id))
         return false;
-    *url = "https://assetdelivery.roblox.com/v1/asset/?id=" + id;
+    *url = "https://roblox.com" + id;
     return true;
 }
 
@@ -73,20 +78,20 @@ bool asset_id_url(const std::string& uri, std::string* url) {
 // MeshPart does not depend on which one the server happened to send.
 bool website_asset_url(const std::string& uri, std::string* url) {
     const size_t id_at = uri.find("id=");
-    if (uri.rfind("https://www.roblox.com/asset/", 0) != 0 &&
-        uri.rfind("http://www.roblox.com/asset/", 0) != 0)
+    if (uri.rfind("https://roblox.com", 0) != 0 &&
+        uri.rfind("http://roblox.com", 0) != 0)
         return false;
     if (id_at == std::string::npos)
         return false;
     const std::string id = uri.substr(id_at + 3);
     if (!digits_only(id))
         return false;
-    *url = "https://assetdelivery.roblox.com/v1/asset/?id=" + id;
+    *url = "https://roblox.com" + id;
     return true;
 }
 
 bool roblox_asset_host(const std::string& url) {
-    return url.rfind("https://assetdelivery.roblox.com/", 0) == 0;
+    return url.rfind("https://roblox.com", 0) == 0;
 }
 
 bool gunzip(const std::vector<uint8_t>& in, std::vector<uint8_t>* out,
@@ -272,217 +277,3 @@ bool decode_draco_mesh(const uint8_t* data, size_t size, MeshAsset* out,
             if (!position && a->num_components() == 3) {
                 position = a;
             } else if (a->num_components() == 3 && !normal) {
-                normal = a;
-            } else if (a->num_components() == 2 && !uv) {
-                uv = a;
-            }
-        }
-    }
-    if (!position) {
-        fail(error, "mesh: Draco mesh has no position attribute");
-        return false;
-    }
-
-    MeshAsset result;
-    result.indices.reserve(size_t(mesh->num_faces()) * 3);
-    result.vertices.reserve(size_t(mesh->num_faces()) * 3 * 8);
-    result.min[0] = result.min[1] = result.min[2] =
-        std::numeric_limits<float>::max();
-    result.max[0] = result.max[1] = result.max[2] =
-        std::numeric_limits<float>::lowest();
-    uint32_t next = 0;
-    for (draco::FaceIndex f(0); f < mesh->num_faces(); ++f) {
-        const draco::Mesh::Face& face = mesh->face(f);
-        for (int corner = 0; corner < 3; ++corner) {
-            const draco::PointIndex point = face[corner];
-            float p[3] = {0.0f, 0.0f, 0.0f};
-            float n[3] = {0.0f, 0.0f, 1.0f};
-            float t[2] = {0.0f, 0.0f};
-            position->GetMappedValue(point, p);
-            if (normal)
-                normal->GetMappedValue(point, n);
-            if (uv)
-                uv->GetMappedValue(point, t);
-            for (int c = 0; c < 3; ++c) {
-                result.min[c] = std::min(result.min[c], p[c]);
-                result.max[c] = std::max(result.max[c], p[c]);
-            }
-            result.vertices.insert(result.vertices.end(),
-                                   {p[0], p[1], p[2], n[0], n[1], n[2],
-                                    t[0], t[1]});
-            result.indices.push_back(next++);
-        }
-    }
-    result.valid = true;
-    *out = std::move(result);
-    return true;
-}
-
-} // namespace
-
-bool parse_mesh(const uint8_t* data, size_t size, MeshAsset* out,
-                std::string* error) {
-    if (out)
-        *out = MeshAsset{};
-    if (!data || !out) {
-        fail(error, "mesh: empty input");
-        return false;
-    }
-    if (size < kMagicBytes || std::memcmp(data, kMagicV2, kMagicBytes) == 0) {
-        if (size < kMagicBytes + 12) {
-            fail(error, "mesh: truncated v2 header");
-            return false;
-        }
-        const uint8_t* head = data + kMagicBytes;
-        const uint16_t header_size = read_u16(head);
-        const size_t vertex_stride = head[2];
-        const size_t face_stride = head[3];
-        if (header_size != 12 || face_stride != 12) {
-            fail(error, "mesh: unsupported v2 header");
-            return false;
-        }
-        return read_mesh_payload(data, size, kMagicBytes + header_size,
-                                 read_u32(head + 4), read_u32(head + 8),
-                                 vertex_stride, 0, out, error);
-    }
-    if (std::memcmp(data, kMagicV5, kMagicBytes) != 0) {
-        if (std::memcmp(data, kMagicV6, kMagicBytes) == 0) {
-            if (size < kMagicBytes + 33 ||
-                std::memcmp(data + kMagicBytes, "COREMESH", 8) != 0 ||
-                read_u32(data + kMagicBytes + 8) != 1) {
-                fail(error, "mesh: unsupported v6 chunk");
-                return false;
-            }
-            const uint32_t vertex_count =
-                read_u32(data + kMagicBytes + 16);
-            const size_t faces_at = kMagicBytes + 20 +
-                                    size_t(vertex_count) * 40;
-            if (faces_at + 4 > size) {
-                fail(error, "mesh: truncated v6 face count");
-                return false;
-            }
-            return read_mesh_payload(data, size, kMagicBytes + 20,
-                                     vertex_count,
-                                     read_u32(data + faces_at), 40, 4, out,
-                                     error);
-        }
-        if (std::memcmp(data, kMagicV7, kMagicBytes) == 0) {
-            if (size < kMagicBytes + 33 ||
-                std::memcmp(data + kMagicBytes, "COREMESH", 8) != 0 ||
-                read_u32(data + kMagicBytes + 8) != 2) {
-                fail(error, "mesh: unsupported v7 chunk");
-                return false;
-            }
-            const uint32_t blob_size =
-                read_u32(data + kMagicBytes + 16);
-            if (blob_size > size - kMagicBytes - 20) {
-                fail(error, "mesh: truncated v7 Draco blob");
-                return false;
-            }
-            return decode_draco_mesh(data + kMagicBytes + 20, blob_size, out,
-                                     error);
-        }
-        fail(error, "mesh: not a version 2.00/5.00/6.00 container");
-        return false;
-    }
-    if (size < kMagicBytes + 32) {
-        fail(error, "mesh: truncated v5 header");
-        return false;
-    }
-    const uint8_t* head = data + kMagicBytes;
-    const uint16_t header_size = read_u16(head);
-    const uint16_t num_bones = read_u16(head + 14);
-    if (header_size != 32) {
-        fail(error, "mesh: unsupported v5 header");
-        return false;
-    }
-    const uint32_t vertex_count = read_u32(head + 4);
-    const uint32_t face_count = read_u32(head + 8);
-    const size_t skin_bytes =
-        num_bones ? size_t(vertex_count) * 8 : 0;
-    return read_mesh_payload(data, size, kMagicBytes + header_size,
-                             vertex_count, face_count, 40, skin_bytes, out,
-                             error);
-}
-
-bool load_mesh_file(const std::string& path, MeshAsset* out,
-                    std::string* error) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        if (error)
-            *error = "mesh: cannot open " + path;
-        return false;
-    }
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),
-                               std::istreambuf_iterator<char>());
-    return parse_mesh(bytes.data(), bytes.size(), out, error);
-}
-
-bool fetch_asset(const std::string& uri, const std::string& cookie,
-                 std::vector<uint8_t>* bytes, std::string* error) {
-    if (bytes)
-        bytes->clear();
-    if (!bytes) {
-        fail(error, "asset: no output buffer");
-        return false;
-    }
-    std::string file;
-    if (uri.rfind("rbxasset://", 0) == 0)
-        file = rbxasset_file(uri);
-    else if (uri.find("://") == std::string::npos)
-        file = uri;
-    if (!file.empty()) {
-        std::ifstream in(file, std::ios::binary);
-        if (!in) {
-            fail(error, "asset: cannot open local file");
-            return false;
-        }
-        std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)),
-                                 std::istreambuf_iterator<char>());
-        return gunzip(raw, bytes, error) && !bytes->empty();
-    }
-
-    std::string url;
-    if (website_asset_url(uri, &url)) {
-        // normalised above
-    } else if (uri.rfind("http://", 0) == 0 ||
-               uri.rfind("https://", 0) == 0)
-        url = uri;
-    else if (!asset_id_url(uri, &url)) {
-        if (error)
-            *error = "asset: unsupported URI '" + uri + "'";
-        return false;
-    }
-    std::string current = url;
-    for (int hop = 0; hop < 6; ++hop) {
-        FetchBuffer body;
-        long status = 0;
-        std::string redirect;
-        if (!fetch_once(current, cookie, &body, &status, &redirect, error))
-            return false;
-        if (status >= 300 && status < 400) {
-            if (redirect.empty()) {
-                fail(error, "asset: redirect had no location");
-                return false;
-            }
-            current = redirect;
-            continue;
-        }
-        if (status < 200 || status >= 300) {
-            if (error)
-                *error = "asset: HTTP " + std::to_string(status);
-            return false;
-        }
-        if (body.bytes.empty()) {
-            fail(error, "asset: empty response");
-            return false;
-        }
-        if (!gunzip(body.bytes, bytes, error))
-            return false;
-        return !bytes->empty();
-    }
-    fail(error, "asset: redirect chain was too long");
-    return false;
-}
-
-} // namespace rbxclient
