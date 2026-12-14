@@ -21,7 +21,6 @@ jobs:
         with:
           msystem: UCRT64
           update: false
-          path-type: inherit
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
@@ -43,7 +42,8 @@ jobs:
 
       - name: Build RoHeadless and RoFarm
         run: |
-          $msysRoot = (Get-Command pacman).Source | Split-Path | Split-Path | Split-Path
+          $msysCmd = (Get-Command msys2.cmd -ErrorAction SilentlyContinue).Source
+          $msysRoot = if ($msysCmd) { Split-Path $msysCmd } else { "D:\a\_temp\msys64" }
           $env:Path = "$msysRoot\ucrt64\bin;$msysRoot\usr\bin;" + $env:Path
           $env:CMAKE_PREFIX_PATH = "$msysRoot\ucrt64"
           $env:CC = "$msysRoot\ucrt64\bin\gcc.exe"
