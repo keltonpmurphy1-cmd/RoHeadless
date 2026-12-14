@@ -21,6 +21,7 @@ jobs:
         with:
           msystem: UCRT64
           update: false
+          path-type: strict
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
@@ -42,12 +43,13 @@ jobs:
 
       - name: Build RoHeadless and RoFarm
         run: |
-          $msysCmd = (Get-Command msys2.cmd -ErrorAction SilentlyContinue).Source
-          $msysRoot = if ($msysCmd) { Split-Path $msysCmd } else { "D:\a\_temp\msys64" }
-          $env:Path = "$msysRoot\ucrt64\bin;$msysRoot\usr\bin;" + $env:Path
+          $gcc = Get-ChildItem -Path "D:\a\_temp", "C:\" -Filter "gcc.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like "*\ucrt64\bin\gcc.exe" } | Select-Object -First 1
+          $ucrtBin = $gcc.DirectoryName
+          $msysRoot = Split-Path (Split-Path $ucrtBin)
+          $env:Path = "$ucrtBin;$msysRoot\usr\bin;" + $env:Path
           $env:CMAKE_PREFIX_PATH = "$msysRoot\ucrt64"
-          $env:CC = "$msysRoot\ucrt64\bin\gcc.exe"
-          $env:CXX = "$msysRoot\ucrt64\bin\g++.exe"
+          $env:CC = "$ucrtBin\gcc.exe"
+          $env:CXX = "$ucrtBin\g++.exe"
           .\build-all.ps1 -SkipTests
 
       - name: Upload RoFarm Windows Artifact
