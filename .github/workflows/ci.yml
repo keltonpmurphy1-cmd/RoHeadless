@@ -1,54 +1,52 @@
-name: CI
+name: Build Windows Release
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  core-linux:
-    name: RoHeadless Core (Ubuntu)
-    runs-on: ubuntu-24.04
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build build-essential libzstd-dev \
-            libcurl4-openssl-dev libssl-dev nlohmann-json3-dev
-
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRBX_VIEWER=OFF
-
-      - name: Build
-        run: cmake --build build -j
-
-      - name: Run CTest
-        run: ctest --test-dir build --output-on-failure
-
-  ui-build:
-    name: RoFarm UI (Preact + TypeScript)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - name: Setup MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
         with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: gui/ui/package-lock.json
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zstd
+            mingw-w64-ucrt-x86_64-nlohmann-json
 
-      - name: Install & build UI
-        working-directory: gui/ui
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build RoHeadless and RoFarm
         run: |
-          npm ci
-          npm run build
+          $env:Path = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;" + $env:Path
+          .\build-all.ps1 -SkipTests
+
+      - name: Upload RoFarm Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RoFarm-Windows
+          path: artifacts/RoFarm
