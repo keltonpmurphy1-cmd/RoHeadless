@@ -46,10 +46,12 @@ jobs:
           $gcc = Get-ChildItem -Path "D:\a\_temp", "C:\" -Filter "gcc.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like "*\ucrt64\bin\gcc.exe" } | Select-Object -First 1
           $ucrtBin = $gcc.DirectoryName
           $msysRoot = Split-Path (Split-Path $ucrtBin)
+          $repoRoot = (Get-Location).Path -replace '\\', '/'
           $env:Path = "$ucrtBin;$msysRoot\usr\bin;" + $env:Path
           $env:CMAKE_PREFIX_PATH = "$msysRoot\ucrt64"
           $env:CC = "$ucrtBin\gcc.exe"
           $env:CXX = "$ucrtBin\g++.exe"
+          $env:CXXFLAGS = "-I$repoRoot/common/src"
           .\build-all.ps1 -SkipTests
 
       - name: Upload RoFarm Windows Artifact
