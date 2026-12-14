@@ -21,6 +21,7 @@ jobs:
         with:
           msystem: UCRT64
           update: false
+          path-type: inherit
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
@@ -42,7 +43,11 @@ jobs:
 
       - name: Build RoHeadless and RoFarm
         run: |
-          $env:Path = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;" + $env:Path
+          $msysRoot = (Get-Command pacman).Source | Split-Path | Split-Path | Split-Path
+          $env:Path = "$msysRoot\ucrt64\bin;$msysRoot\usr\bin;" + $env:Path
+          $env:CMAKE_PREFIX_PATH = "$msysRoot\ucrt64"
+          $env:CC = "$msysRoot\ucrt64\bin\gcc.exe"
+          $env:CXX = "$msysRoot\ucrt64\bin\g++.exe"
           .\build-all.ps1 -SkipTests
 
       - name: Upload RoFarm Windows Artifact
